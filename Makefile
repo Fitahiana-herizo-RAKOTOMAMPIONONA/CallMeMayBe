@@ -1,6 +1,6 @@
 install:
 	uv sync
-	uv sync llm_sdk
+	uv sync --directory llm_sdk
 
 run:
 	uv run python main.py
