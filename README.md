@@ -174,24 +174,6 @@ next-token selection directly on the raw model logits:
 
 ---
 
-## Testing Strategy
-
-Unit tests live in `tests/test_callmemaybe.py` and run via `uv run pytest -v`:
-
-- **Configuration & Input Validation**: CLI argument parsing (`--input`,
-  `--output`, `--functions_definition`), missing files, malformed JSON,
-  non-array inputs, duplicate function names, and empty prompts.
-- **State Machine Guarantees**: Verification that `StringDecodeState` blocks
-  invalid escapes (e.g. `\d`) and raw control characters, `NumberDecodeState`
-  rejects leading zeros (`05`) and trailing dots (`2.`), and
-  `LiteralDecodeState` enforces `true`/`false`.
-- **End-to-End Decoder with Deterministic Mock**: Verifies that invalid
-  function names are masked out even with higher logits, typed arguments
-  (`number`, `integer`, `string`, `boolean`) are extracted properly, and
-  zero-parameter functions produce `{}`.
-
----
-
 ## Example Usage
 
 Input (`data/input/function_calling_tests.json`):
