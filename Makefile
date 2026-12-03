@@ -1,22 +1,16 @@
 install:
 	uv sync
-	uv sync --directory llm_sdk
 
 run:
-	uv run python main.py
+	uv run python -m src
 
 debug:
-	ls
+	uv run python -m pdb -m src
 
 clean:
-	rm -rf .venv
-	rm -rf llm_sdk/.venv
-	rm -rf __pycache__
-	rm -rf .pytest_cache
-	rm -rf .ruff_cache
+	find . -type d -name "__pycache__" -exec rm -rf {} +
+	rm -rf .mypy_cache .pytest_cache .ruff_cache
 
 lint:
-	uv run ruff check .
-
-lint-strict:
-	uv run ruff check . --select ALL
+	flake8 .
+	mypy . --warn-return-any --warn-unused-ignores --ignore-missing-imports --disallow-untyped-defs --check-untyped-defs

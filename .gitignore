@@ -5,6 +5,17 @@ build/
 dist/
 wheels/
 *.egg-info
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
 
 # Virtual environments
-.venv
+.venv/
+llm_sdk/.venv/
+
+# OS files
+.DS_Store
+
+# Generated output (per subject submission rules)
+data/output/
+output/

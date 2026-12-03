@@ -1,3 +1,4 @@
+"""Application configuration and CLI argument parsing."""
 
 import argparse
 from pathlib import Path
@@ -18,16 +19,22 @@ class Config(BaseModel):
 
     @classmethod
     def load_from_arg(cls, argv: list[str] | None = None) -> "Config":
-        """Parse command-line arguments and build the configuration."""
-        parser = argparse.ArgumentParser(
-            description="Generate function calls using an LLM."
-        )
+        """Parse command-line arguments and build a Config instance.
 
+        Args:
+            argv: Optional list of CLI argument strings.
+
+        Returns:
+            A validated Config instance.
+        """
+        parser = argparse.ArgumentParser(
+            description="Generate structured function calls using an LLM."
+        )
         parser.add_argument(
             "--input",
             type=Path,
             default=Path("data/input/function_calling_tests.json"),
-            help="Path to the input JSON file.",
+            help="Path to the input prompts JSON file.",
         )
         parser.add_argument(
             "--output",
@@ -43,10 +50,18 @@ class Config(BaseModel):
         )
 
         args = parser.parse_args(argv)
-        return cls(**vars(args))
+        return cls(
+            input=args.input,
+            output=args.output,
+            functions_definition=args.functions_definition,
+        )
 
-    def validate(self) -> None:
-        """Validate the required input files."""
+    def validate_paths(self) -> None:
+        """Validate that all required input files exist.
+
+        Raises:
+            FileNotFoundError: If any required input file is missing.
+        """
         for path in (self.input, self.functions_definition):
             if not path.is_file():
                 raise FileNotFoundError(
@@ -54,5 +69,5 @@ class Config(BaseModel):
                 )
 
     def prepare_output(self) -> None:
-        """Create the output directory when necessary."""
+        """Create the output parent directory when necessary."""
         self.output.parent.mkdir(parents=True, exist_ok=True)
