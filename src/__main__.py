@@ -28,9 +28,36 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nSuccessfully processed {len(results)} prompt(s).")
         print(f"Results saved to: {config.output}")
 
+        # for index, result in enumerate(results, start=1):
+        #     print(f"\n--- Result  {index} in {datetime.now()} ---")
+        #     print(result.model_dump_json(indent=2))
+
+        from datetime import datetime
+        from rich.console import Console
+        from rich.panel import Panel
+        from rich.syntax import Syntax
+
+        console = Console()
+
         for index, result in enumerate(results, start=1):
-            print(f"\n--- Result {index} ---")
-            print(result.model_dump_json(indent=2))
+            timestamp = datetime.now().strftime("%H:%M:%S")
+
+            json_output = Syntax(
+                result.model_dump_json(indent=4),
+                "json",
+                theme="monokai",
+                line_numbers=False,
+            )
+
+            console.print(
+                Panel(
+                    json_output,
+                    title=f"[bold cyan]Result #{index}[/bold cyan]",
+                    subtitle=f"[dim]{timestamp}[/dim]",
+                    border_style="cyan",
+                    expand=False,
+                )
+            )
 
         decoding_time = perf_counter() - start
         print(f"Decoding Time = {decoding_time} :: {times} - {datetime.now()}")

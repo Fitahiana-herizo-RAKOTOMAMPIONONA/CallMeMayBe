@@ -9,6 +9,7 @@ dependencies = [
     "pydantic>=2.0.0",
     "pytest>=8.0.0",
     "llm-sdk",
+    "rich>=15.0.0",
 ]
 
 [tool.uv.sources]
