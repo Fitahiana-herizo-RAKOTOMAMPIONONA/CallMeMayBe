@@ -1,14 +1,29 @@
 """Pydantic data models for prompts, function definitions, and results."""
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+try:
+    from pydantic import BaseModel, ConfigDict, Field
+except ImportError as exc:
+    raise RuntimeError(
+        "Missing dependency: pydantic. Install it using 'uv sync'."
+    ) from exc
+
+
+ParameterType = Literal[
+    "string",
+    "number",
+    "boolean",
+    "integer",
+    "array",
+    "object",
+]
 
 
 class PromptItem(BaseModel):
     """Represent a single natural-language user prompt."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     prompt: str
 
@@ -18,7 +33,7 @@ class ParameterDefinition(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    type: str
+    type: ParameterType
     description: str = ""
 
 
@@ -27,13 +42,13 @@ class ReturnDefinition(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    type: str
+    type: ParameterType
 
 
 class FunctionDefinition(BaseModel):
     """Represent a callable function definition."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1)
     description: str = ""

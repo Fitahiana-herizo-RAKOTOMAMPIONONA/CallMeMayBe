@@ -4,7 +4,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
+try:
+    from pydantic import ValidationError
+except ImportError as exc:
+    raise RuntimeError(
+        "Missing dependency: pydantic. Install it using 'uv sync'."
+    ) from exc
 
 from ..model.model import (
     FunctionCallResult,
