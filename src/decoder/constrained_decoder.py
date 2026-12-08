@@ -93,7 +93,9 @@ class ConstrainedDecoder(BaseModel):
             "<tool_call>\n"
             '{"name": <function-name>, "arguments": <args-json-object>}\n'
             "</tool_call>\n"
-            "Extract exact argument values with proper JSON types.<|im_end|>\n"
+            "Extract exact values for literal arguments, and use a general "
+            "regular expression matching the described pattern (not a single "
+            "literal example from the text) for regex parameters.<|im_end|>\n"
             "<|im_start|>user\n"
             f"{user_prompt}<|im_end|>\n"
             "<|im_start|>assistant\n"

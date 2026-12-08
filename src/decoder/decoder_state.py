@@ -1,3 +1,4 @@
+"""Control result generation of LLM."""
 from pydantic import BaseModel, ConfigDict
 
 
