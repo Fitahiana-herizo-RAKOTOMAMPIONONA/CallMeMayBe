@@ -1,11 +1,13 @@
 """CLI entry point for `python -m src`."""
 
-from datetime import datetime
-import sys
+from __future__ import annotations
 
-from .application.runner import Application
-from .infrastructure.config import Config
-from .model.model import FunctionCallResult
+from datetime import datetime
+from time import perf_counter
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .model.model import FunctionCallResult
 
 
 def consolelog(index: int, result: FunctionCallResult) -> None:
@@ -25,10 +27,11 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional list of CLI arguments.
 
     Returns:
-        Exit status code (0 on success, 1 on failure).
+        Exit status code (0 on success, 1 on failure, 130 on interrupt).
     """
     try:
-        from time import perf_counter
+        from .application.runner import Application
+        from .infrastructure.config import Config
 
         times = datetime.now()
         start = perf_counter()
@@ -46,13 +49,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     except KeyboardInterrupt:
-        print("\nProgram terminated by user.")
-        return 1
-    except (FileNotFoundError, ValueError, OSError, RuntimeError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print("[ERROR] Execution interrupted by user (KeyboardInterrupt).")
+        return 130
+    except (
+        FileNotFoundError,
+        ValueError,
+        OSError,
+        RuntimeError,
+        ImportError,
+    ) as exc:
+        print(f"[ERROR] {exc}")
         return 1
     except Exception as exc:
-        print(f"Unexpected error: {exc}", file=sys.stderr)
+        print(f"[ERROR] Unexpected error: {exc}")
         return 1
 
 

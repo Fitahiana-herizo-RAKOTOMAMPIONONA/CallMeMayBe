@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from llm_sdk import Small_LLM_Model
 from pydantic import BaseModel, ConfigDict
 
 from ..decoder.constrained_decoder import ConstrainedDecoder
@@ -40,6 +39,8 @@ class Application(BaseModel):
         if not prompts:
             save_results(self.config.output, [])
             return []
+
+        from llm_sdk import Small_LLM_Model
 
         model = Small_LLM_Model()
         vocab = Vocabulary.from_vocab_file(
