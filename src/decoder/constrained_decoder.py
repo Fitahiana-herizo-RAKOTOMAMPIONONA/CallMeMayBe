@@ -47,7 +47,7 @@ class _CachedLogits:
         if self._enabled:
             try:
                 return self._cached_logits(input_ids)
-            except Exception:  # noqa: BLE001 - safe fallback to SDK call
+            except Exception:
                 self._enabled = False
                 self._past = None
                 self._cached = []
@@ -247,7 +247,6 @@ class ConstrainedDecoder(BaseModel):
         for _ in range(max_steps):
             matches = [n for n in fn_names if n.startswith(generated)]
             if len(matches) == 1:
-                # Unambiguous name: complete it without any forward pass.
                 only = matches[0]
                 forced = only[len(generated):] + '"'
                 input_ids.extend(self._encode_text(forced))
