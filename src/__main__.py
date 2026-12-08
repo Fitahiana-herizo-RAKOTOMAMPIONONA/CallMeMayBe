@@ -1,38 +1,21 @@
 """CLI entry point for `python -m src`."""
 
-import sys
 from datetime import datetime
-from src.model.model import FunctionCallResult
+import sys
+
 from .application.runner import Application
 from .infrastructure.config import Config
+from .model.model import FunctionCallResult
 
 
 def consolelog(index: int, result: FunctionCallResult) -> None:
-    """Use to print on the stdout."""
-    try:
-        from rich.console import Console
-        from rich.panel import Panel
-        from rich.syntax import Syntax
-    except Exception as e:
-        raise Exception(e)
-
+    """Print a formatted function call result to stdout."""
     timestamp = datetime.now().strftime("%H:%M:%S")
-    console = Console()
-    json_output = Syntax(
-        result.model_dump_json(indent=4),
-        "json",
-        theme="monokai",
-        line_numbers=False,
-    )
-    console.print(
-        Panel(
-            json_output,
-            title=f"[bold cyan]Result #{index}[/bold cyan]",
-            subtitle=f"[dim]{timestamp}[/dim]",
-            border_style="cyan",
-            expand=False,
-        )
-    )
+    json_output = result.model_dump_json(indent=4)
+    header = f"--- Result #{index} [{timestamp}] ---"
+    print(header)
+    print(json_output)
+    print("-" * len(header))
 
 
 def main(argv: list[str] | None = None) -> int:
