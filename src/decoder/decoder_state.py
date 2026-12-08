@@ -129,7 +129,7 @@ class StringDecodeState(BaseModel):
                 after = token_text[idx + 1:]
                 if not self.remaining_suffix.startswith(after):
                     return None
-                return StringDecodeState(
+                return StringDecodeState.model_construct(
                     opened=True,
                     raw_content=raw_content,
                     in_escape=False,
@@ -140,7 +140,7 @@ class StringDecodeState(BaseModel):
             else:
                 raw_content += ch
 
-        return StringDecodeState(
+        return StringDecodeState.model_construct(
             opened=opened,
             raw_content=raw_content,
             in_escape=in_escape,
@@ -179,7 +179,7 @@ class NumberDecodeState(BaseModel):
             if phase in _NUMBER_ACCEPTING_PHASES:
                 after = token_text[idx:]
                 if after and self.remaining_suffix.startswith(after):
-                    return NumberDecodeState(
+                    return NumberDecodeState.model_construct(
                         phase=phase,
                         num_str=num_str,
                         allow_float=self.allow_float,
@@ -188,7 +188,7 @@ class NumberDecodeState(BaseModel):
                     )
             return None
 
-        return NumberDecodeState(
+        return NumberDecodeState.model_construct(
             phase=phase,
             num_str=num_str,
             allow_float=self.allow_float,
@@ -224,7 +224,7 @@ class LiteralDecodeState(BaseModel):
             if buf in self.targets:
                 after = token_text[idx:]
                 if after and self.remaining_suffix.startswith(after):
-                    return LiteralDecodeState(
+                    return LiteralDecodeState.model_construct(
                         targets=self.targets,
                         started=True,
                         buf=buf,
@@ -233,7 +233,7 @@ class LiteralDecodeState(BaseModel):
                     )
             return None
 
-        return LiteralDecodeState(
+        return LiteralDecodeState.model_construct(
             targets=self.targets,
             started=started,
             buf=buf,
@@ -340,7 +340,7 @@ class ArrayDecodeState(BaseModel):
                         after = token_text[idx + 1:]
                         if not self.remaining_suffix.startswith(after):
                             return None
-                        return ArrayDecodeState(
+                        return ArrayDecodeState.model_construct(
                             opened=True,
                             raw_content=raw_content,
                             containers=[],
@@ -417,7 +417,7 @@ class ArrayDecodeState(BaseModel):
                         after = token_text[idx + 1:]
                         if not self.remaining_suffix.startswith(after):
                             return None
-                        return ArrayDecodeState(
+                        return ArrayDecodeState.model_construct(
                             opened=True,
                             raw_content=raw_content,
                             containers=[],
@@ -433,7 +433,7 @@ class ArrayDecodeState(BaseModel):
 
             return None
 
-        return ArrayDecodeState(
+        return ArrayDecodeState.model_construct(
             opened=opened,
             raw_content=raw_content,
             containers=containers,
