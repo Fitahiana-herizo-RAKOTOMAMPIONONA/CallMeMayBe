@@ -453,9 +453,13 @@ class ConstrainedDecoder(BaseModel):
             if state.closed:
                 if not allow_float:
                     return int(state.num_str), state.remaining_suffix
-                if "." in state.num_str or "e" in state.num_str.lower():
-                    return float(state.num_str), state.remaining_suffix
-                return int(state.num_str), state.remaining_suffix
+                return float(state.num_str), state.remaining_suffix
+            # if state.closed:
+            #     # if not allow_float:
+            #     #     return int(state.num_str), state.remaining_suffix
+            #     # if "." in state.num_str or "e" in state.num_str.lower():
+            #     # return int(state.num_str), state.remaining_suffix
+            #     return float(state.num_str), state.remaining_suffix
 
         raise RuntimeError("Number parameter exceeded token budget.")
 
