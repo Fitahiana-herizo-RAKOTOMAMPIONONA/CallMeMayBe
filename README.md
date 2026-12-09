@@ -191,6 +191,23 @@ next-token selection directly on the raw model logits:
 
 ---
 
+## Testing Strategy
+
+The implementation was validated using `pytest` unit tests and functional tests.
+
+- Tested configuration loading, JSON parsing, and the function calling pipeline.
+- Verified function selection and argument types.
+- Tested edge cases such as empty inputs, invalid JSON, missing files, and special characters.
+- Checked that generated outputs are valid JSON and follow the required schema.
+
+Run the tests with:
+
+```bash
+uv run pytest
+```
+
+---
+
 ## Example Usage
 
 Input (`data/input/function_calling_tests.json`):
