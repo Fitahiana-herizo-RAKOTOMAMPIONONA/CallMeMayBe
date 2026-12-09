@@ -1,38 +1,23 @@
 """CLI entry point for `python -m src`."""
 
-import sys
+from __future__ import annotations
+
 from datetime import datetime
-from src.model.model import FunctionCallResult
-from .application.runner import Application
-from .infrastructure.config import Config
+from time import perf_counter
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .model.model import FunctionCallResult
 
 
 def consolelog(index: int, result: FunctionCallResult) -> None:
-    """Use to print on the stdout."""
-    try:
-        from rich.console import Console
-        from rich.panel import Panel
-        from rich.syntax import Syntax
-    except Exception as e:
-        raise Exception(e)
-
+    """Print a formatted function call result to stdout."""
     timestamp = datetime.now().strftime("%H:%M:%S")
-    console = Console()
-    json_output = Syntax(
-        result.model_dump_json(indent=4),
-        "json",
-        theme="monokai",
-        line_numbers=False,
-    )
-    console.print(
-        Panel(
-            json_output,
-            title=f"[bold cyan]Result #{index}[/bold cyan]",
-            subtitle=f"[dim]{timestamp}[/dim]",
-            border_style="cyan",
-            expand=False,
-        )
-    )
+    json_output = result.model_dump_json(indent=4)
+    header = f"--- Result #{index} [{timestamp}] ---"
+    print(header)
+    print(json_output)
+    print("-" * len(header))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -42,10 +27,11 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional list of CLI arguments.
 
     Returns:
-        Exit status code (0 on success, 1 on failure).
+        Exit status code (0 on success, 1 on failure, 130 on interrupt).
     """
     try:
-        from time import perf_counter
+        from .application.runner import Application
+        from .infrastructure.config import Config
 
         times = datetime.now()
         start = perf_counter()
@@ -63,13 +49,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     except KeyboardInterrupt:
-        print("\nProgram terminated by user.")
-        return 1
-    except (FileNotFoundError, ValueError, OSError, RuntimeError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print("[ERROR] Execution interrupted by user (KeyboardInterrupt).")
+        return 130
+    except (
+        FileNotFoundError,
+        ValueError,
+        OSError,
+        RuntimeError,
+        ImportError,
+    ) as exc:
+        print(f"[ERROR] {exc}")
         return 1
     except Exception as exc:
-        print(f"Unexpected error: {exc}", file=sys.stderr)
+        print(f"[ERROR] Unexpected error: {exc}")
         return 1
 
 

@@ -52,6 +52,23 @@ uv run python -m src \
 > **Note:** On the first run, `Small_LLM_Model` downloads the `Qwen/Qwen3-0.6B`
 > weights from Hugging Face Hub if they are not already cached locally.
 
+### Optional: Hugging Face cache on a small disk (e.g. 42 campus machines)
+
+The `Qwen/Qwen3-0.6B` weights are about 1.5 GB. If your home directory has
+little free space, redirect the Hugging Face and `uv` caches to a larger
+partition **before** running the project:
+
+```bash
+export HF_HOME="/goinfre/$USER/.cache/huggingface"
+export HF_HUB_CACHE="$HF_HOME/hub"
+export UV_CACHE_DIR="/goinfre/$USER/.cache/uv"
+mkdir -p "$HF_HOME" "$UV_CACHE_DIR"
+```
+
+To make this permanent, append the three `export` lines to your `~/.zshrc`
+(or `~/.bashrc`) and run `source ~/.zshrc`. These variables are environment
+settings, not project code: no change to the repository is required.
+
 ### Debugging, Linting, and Testing
 
 ```bash

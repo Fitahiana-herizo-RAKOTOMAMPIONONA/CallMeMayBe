@@ -68,6 +68,7 @@ class Vocabulary(BaseModel):
     number_tokens: list[tuple[int, str]] = Field(default_factory=list)
     boolean_tokens: list[tuple[int, str]] = Field(default_factory=list)
     null_tokens: list[tuple[int, str]] = Field(default_factory=list)
+    json_structural_tokens: list[tuple[int, str]] = Field(default_factory=list)
     json_safe_tokens: list[tuple[int, str]] = Field(default_factory=list)
 
     @classmethod
@@ -144,11 +145,13 @@ class Vocabulary(BaseModel):
         number_tokens: list[tuple[int, str]] = []
         boolean_tokens: list[tuple[int, str]] = []
         null_tokens: list[tuple[int, str]] = []
+        json_structural_tokens: list[tuple[int, str]] = []
         json_safe_tokens: list[tuple[int, str]] = []
 
         num_chars = set("0123456789-.eE+,} ")
         bool_chars = set("truefals,} ")
         null_chars = set("nul,} ")
+        struct_chars = set("0123456789-.eE+truefalsn,[]{}: ")
 
         for tid, text in id_to_text.items():
             if not text:
@@ -171,6 +174,8 @@ class Vocabulary(BaseModel):
                 boolean_tokens.append((tid, text))
             if chars <= null_chars:
                 null_tokens.append((tid, text))
+            if chars <= struct_chars:
+                json_structural_tokens.append((tid, text))
 
         return cls(
             id_to_text=id_to_text,
@@ -180,5 +185,6 @@ class Vocabulary(BaseModel):
             number_tokens=number_tokens,
             boolean_tokens=boolean_tokens,
             null_tokens=null_tokens,
+            json_structural_tokens=json_structural_tokens,
             json_safe_tokens=json_safe_tokens,
         )

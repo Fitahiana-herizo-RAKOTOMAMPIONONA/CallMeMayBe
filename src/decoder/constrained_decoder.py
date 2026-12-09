@@ -1,20 +1,17 @@
 """Schema-guided constrained decoding engine for LLM function calling."""
 
+from .decoder_state import StringDecodeState, ArrayDecodeState
+from .decoder_state import NumberDecodeState, LiteralDecodeState
+from .decoder_state import _JSON_LITERALS, _NUMBER_ACCEPTING_PHASES
 import json
 from typing import Any, Protocol
 
 import numpy as np
 import numpy.typing as npt
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 from ..infrastructure.vocabulary import Vocabulary
 from ..model.model import FunctionCallResult, FunctionDefinition
-
-_NUMBER_ACCEPTING_PHASES = frozenset(
-    {"zero", "int_digits", "frac_digits", "exp_digits"}
-)
-_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
-_JSON_ESCAPES = frozenset('"\\/bfnrt')
 
 
 class LLMClientProtocol(Protocol):
@@ -30,230 +27,69 @@ class LLMClientProtocol(Protocol):
         """Return the local path to the model vocabulary JSON file."""
 
 
-class StringDecodeState(BaseModel):
-    """Track incremental state while decoding a constrained JSON string."""
+class _CachedLogits:
+    """Incremental next-token logits using a KV cache.
 
-    model_config = ConfigDict(extra="forbid")
+    Falls back to the SDK call if the underlying HF model is not
+    reachable or if anything goes wrong with the cache.
+    """
 
-    opened: bool = False
-    raw_content: str = ""
-    in_escape: bool = False
-    hex_needed: int = 0
-    closed: bool = False
-    remaining_suffix: str
+    def __init__(self, model: Any) -> None:
+        """Bind to the SDK model and its underlying HF model if any."""
+        self._model = model
+        self._hf: Any = getattr(model, "_model", None)
+        self._past: Any = None
+        self._cached: list[int] = []
+        self._enabled = self._hf is not None and callable(self._hf)
 
-    def advance(self, token_text: str) -> "StringDecodeState | None":
-        """Advance string state by token_text, or return None if invalid."""
-        opened = self.opened
-        raw_content = self.raw_content
-        in_escape = self.in_escape
-        hex_needed = self.hex_needed
+    def logits(self, input_ids: list[int]) -> npt.NDArray[np.float64]:
+        """Return next-token logits for input_ids as float64 array."""
+        if self._enabled:
+            try:
+                return self._cached_logits(input_ids)
+            except Exception:
+                self._enabled = False
+                self._past = None
+                self._cached = []
+        raw = self._model.get_logits_from_input_ids(input_ids)
+        return np.asarray(raw, dtype=np.float64)
 
-        for idx, ch in enumerate(token_text):
-            if ord(ch) < 0x20:
-                return None
+    def _cached_logits(
+        self,
+        input_ids: list[int],
+    ) -> npt.NDArray[np.float64]:
+        """Run only the tokens not yet in the KV cache."""
+        import torch
 
-            if not opened:
-                if ch == " ":
-                    continue
-                if ch == '"':
-                    opened = True
-                    continue
-                return None
+        hf = self._hf
+        total = len(input_ids)
+        limit = min(len(self._cached), total)
+        common = 0
+        while common < limit and self._cached[common] == input_ids[common]:
+            common += 1
+        if common >= total:
+            common = total - 1
 
-            if hex_needed > 0:
-                if ch not in _HEX_DIGITS:
-                    return None
-                hex_needed -= 1
-                raw_content += ch
-                continue
+        if self._past is None or common <= 0:
+            self._past = None
+            common = 0
+        elif common < len(self._cached):
+            self._past.crop(common)
 
-            if in_escape:
-                if ch in _JSON_ESCAPES:
-                    in_escape = False
-                    raw_content += ch
-                    continue
-                if ch == "u":
-                    in_escape = False
-                    hex_needed = 4
-                    raw_content += ch
-                    continue
-                return None
-
-            if ch == "\\":
-                in_escape = True
-                raw_content += ch
-            elif ch == '"':
-                after = token_text[idx + 1:]
-                if not self.remaining_suffix.startswith(after):
-                    return None
-                return StringDecodeState(
-                    opened=True,
-                    raw_content=raw_content,
-                    in_escape=False,
-                    hex_needed=0,
-                    closed=True,
-                    remaining_suffix=self.remaining_suffix[len(after):],
-                )
-            else:
-                raw_content += ch
-
-        return StringDecodeState(
-            opened=opened,
-            raw_content=raw_content,
-            in_escape=in_escape,
-            hex_needed=hex_needed,
-            closed=False,
-            remaining_suffix=self.remaining_suffix,
+        device = next(hf.parameters()).device
+        new_ids = torch.tensor(
+            [input_ids[common:]], dtype=torch.long, device=device
         )
-
-
-class NumberDecodeState(BaseModel):
-    """Track incremental DFA state while decoding a JSON number."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    phase: str = "lead_ws"
-    num_str: str = ""
-    allow_float: bool = True
-    closed: bool = False
-    remaining_suffix: str
-
-    def _step_number_char(self, phase: str, ch: str) -> str | None:
-        """Compute next DFA phase for a single number character."""
-        if phase == "lead_ws":
-            if ch == "-":
-                return "sign"
-            if ch == "0":
-                return "zero"
-            if "1" <= ch <= "9":
-                return "int_digits"
-            return None
-
-        if phase == "sign":
-            if ch == "0":
-                return "zero"
-            if "1" <= ch <= "9":
-                return "int_digits"
-            return None
-
-        if phase == "zero":
-            if self.allow_float and ch == ".":
-                return "dot"
-            if self.allow_float and ch in "eE":
-                return "exp_sign"
-            return None
-
-        if phase == "int_digits":
-            if "0" <= ch <= "9":
-                return "int_digits"
-            if self.allow_float and ch == ".":
-                return "dot"
-            if self.allow_float and ch in "eE":
-                return "exp_sign"
-            return None
-
-        if phase == "dot":
-            return "frac_digits" if "0" <= ch <= "9" else None
-
-        if phase == "frac_digits":
-            if "0" <= ch <= "9":
-                return "frac_digits"
-            if ch in "eE":
-                return "exp_sign"
-            return None
-
-        if phase == "exp_sign":
-            if ch in "+-":
-                return "exp_sign_digits"
-            if "0" <= ch <= "9":
-                return "exp_digits"
-            return None
-
-        if phase in {"exp_sign_digits", "exp_digits"}:
-            return "exp_digits" if "0" <= ch <= "9" else None
-
-        return None
-
-    def advance(self, token_text: str) -> "NumberDecodeState | None":
-        """Advance number DFA state by token_text, or None if invalid."""
-        phase = self.phase
-        num_str = self.num_str
-
-        for idx, ch in enumerate(token_text):
-            if phase == "lead_ws" and ch == " ":
-                continue
-
-            next_phase = self._step_number_char(phase, ch)
-            if next_phase is not None:
-                phase = next_phase
-                num_str += ch
-                continue
-
-            if phase in _NUMBER_ACCEPTING_PHASES:
-                after = token_text[idx:]
-                if after and self.remaining_suffix.startswith(after):
-                    return NumberDecodeState(
-                        phase=phase,
-                        num_str=num_str,
-                        allow_float=self.allow_float,
-                        closed=True,
-                        remaining_suffix=self.remaining_suffix[len(after):],
-                    )
-            return None
-
-        return NumberDecodeState(
-            phase=phase,
-            num_str=num_str,
-            allow_float=self.allow_float,
-            closed=False,
-            remaining_suffix=self.remaining_suffix,
-        )
-
-
-class LiteralDecodeState(BaseModel):
-    """Track incremental state for fixed JSON literals (bool/null)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    targets: tuple[str, ...]
-    started: bool = False
-    buf: str = ""
-    closed: bool = False
-    remaining_suffix: str
-
-    def advance(self, token_text: str) -> "LiteralDecodeState | None":
-        """Advance literal state by token_text, or return None if invalid."""
-        started = self.started
-        buf = self.buf
-
-        for idx, ch in enumerate(token_text):
-            if not started and ch == " ":
-                continue
-            started = True
-            candidate = buf + ch
-            if any(target.startswith(candidate) for target in self.targets):
-                buf = candidate
-                continue
-            if buf in self.targets:
-                after = token_text[idx:]
-                if after and self.remaining_suffix.startswith(after):
-                    return LiteralDecodeState(
-                        targets=self.targets,
-                        started=True,
-                        buf=buf,
-                        closed=True,
-                        remaining_suffix=self.remaining_suffix[len(after):],
-                    )
-            return None
-
-        return LiteralDecodeState(
-            targets=self.targets,
-            started=started,
-            buf=buf,
-            closed=False,
-            remaining_suffix=self.remaining_suffix,
-        )
+        with torch.no_grad():
+            out = hf(
+                input_ids=new_ids,
+                past_key_values=self._past,
+                use_cache=True,
+            )
+        self._past = out.past_key_values
+        self._cached = list(input_ids)
+        last = out.logits[0, -1, :].float().cpu().numpy()
+        return last.astype(np.float64)
 
 
 class ConstrainedDecoder(BaseModel):
@@ -265,6 +101,15 @@ class ConstrainedDecoder(BaseModel):
     vocab: Vocabulary
     max_string_tokens: int = 128
     max_number_tokens: int = 32
+    max_array_tokens: int = 256
+    use_kv_cache: bool = True
+    fast_top_k: int = 32
+
+    _runner: Any = PrivateAttr(default=None)
+    _name_pool_cache: dict[
+        tuple[str, ...], list[tuple[int, str]]
+    ] = PrivateAttr(default_factory=dict)
+    _special_map: dict[int, str] | None = PrivateAttr(default=None)
 
     def _encode_text(self, text: str) -> list[int]:
         """Encode text into a flat Python list of token IDs."""
@@ -321,7 +166,9 @@ class ConstrainedDecoder(BaseModel):
             "<tool_call>\n"
             '{"name": <function-name>, "arguments": <args-json-object>}\n'
             "</tool_call>\n"
-            "Extract exact argument values with proper JSON types.<|im_end|>\n"
+            "Extract exact values for literal arguments, and use a general "
+            "regular expression matching the described pattern (not a single "
+            "literal example from the text) for regex parameters.<|im_end|>\n"
             "<|im_start|>user\n"
             f"{user_prompt}<|im_end|>\n"
             "<|im_start|>assistant\n"
@@ -349,8 +196,39 @@ class ConstrainedDecoder(BaseModel):
         input_ids: list[int],
     ) -> npt.NDArray[np.float64]:
         """Query model logits for input_ids as a NumPy float64 array."""
+        if self.use_kv_cache:
+            if self._runner is None:
+                self._runner = _CachedLogits(self.model)
+            result: npt.NDArray[np.float64] = self._runner.logits(input_ids)
+            return result
         raw_logits = self.model.get_logits_from_input_ids(input_ids)
         return np.asarray(raw_logits, dtype=np.float64)
+
+    def _get_special_map(self) -> dict[int, str]:
+        """Return (and cache) token ID -> text for special string tokens."""
+        if self._special_map is None:
+            self._special_map = {
+                tid: text for tid, text in self.vocab.special_string_tokens
+            }
+        return self._special_map
+
+    def _get_name_pool(
+        self,
+        fn_names: list[str],
+    ) -> list[tuple[int, str]]:
+        """Return (and cache) tokens usable while decoding a function name."""
+        key = tuple(fn_names)
+        cached = self._name_pool_cache.get(key)
+        if cached is not None:
+            return cached
+        allowed_chars = set("".join(fn_names)) | set('", :')
+        pool = [
+            (tid, text)
+            for tid, text in self.vocab.json_safe_tokens
+            if set(text) <= allowed_chars
+        ]
+        self._name_pool_cache[key] = pool
+        return pool
 
     def _decode_function_name(
         self,
@@ -360,18 +238,20 @@ class ConstrainedDecoder(BaseModel):
         """Decode a valid function name constrained to defined functions."""
         fn_map = {fn.name: fn for fn in functions}
         fn_names = list(fn_map.keys())
-        allowed_chars = set("".join(fn_names)) | set('", :')
-        candidate_tokens = [
-            (tid, text)
-            for tid, text in self.vocab.json_safe_tokens
-            if set(text) <= allowed_chars
-        ]
+        candidate_tokens = self._get_name_pool(fn_names)
 
         generated = ""
         expected_after_quote = ', "arguments": {'
         max_steps = max((len(name) for name in fn_names), default=1) + 4
 
         for _ in range(max_steps):
+            matches = [n for n in fn_names if n.startswith(generated)]
+            if len(matches) == 1:
+                only = matches[0]
+                forced = only[len(generated):] + '"'
+                input_ids.extend(self._encode_text(forced))
+                return fn_map[only], expected_after_quote
+
             logits = self._get_logits_array(input_ids)
             mask = np.zeros(len(logits), dtype=np.bool_)
             transitions: dict[int, tuple[bool, str, str]] = {}
@@ -407,6 +287,50 @@ class ConstrainedDecoder(BaseModel):
 
         raise RuntimeError("Failed to terminate function name decoding.")
 
+    def _fast_string_pick(
+        self,
+        logits: npt.NDArray[np.float64],
+        state: StringDecodeState,
+    ) -> tuple[int, StringDecodeState | None] | None:
+        """Pick the best valid token among the top-K logits, or None.
+
+        Equivalent to the masked argmax when a valid token is found in the
+        top-K; returns None so the caller can build the full mask otherwise.
+        """
+        body_mask = self.vocab.string_body_mask
+        mask_len = len(body_mask)
+        special_map = self._get_special_map()
+        k = min(self.fast_top_k, len(logits))
+        if k <= 0:
+            return None
+        part = np.argpartition(-logits, k - 1)[:k]
+        order = part[np.lexsort((part, -logits[part]))]
+        for tid in order.tolist():
+            if tid < mask_len and body_mask[tid]:
+                return tid, None
+            text = special_map.get(tid)
+            if text is not None:
+                next_state = state.advance(text)
+                if next_state is not None:
+                    return tid, next_state
+        return None
+
+    def _body_state(
+        self,
+        state: StringDecodeState,
+        token_id: int,
+    ) -> StringDecodeState:
+        """State after appending a plain body token to an open string."""
+        text = self.vocab.id_to_text[token_id]
+        return StringDecodeState.model_construct(
+            opened=True,
+            raw_content=state.raw_content + text,
+            in_escape=False,
+            hex_needed=0,
+            closed=False,
+            remaining_suffix=state.remaining_suffix,
+        )
+
     def _decode_string_value(
         self,
         input_ids: list[int],
@@ -420,65 +344,70 @@ class ConstrainedDecoder(BaseModel):
             vocab_len = len(logits)
             force_close = step >= self.max_string_tokens - 1
             transitions: dict[int, StringDecodeState] = {}
-
-            if (
+            in_body = (
                 state.opened
                 and not state.in_escape
                 and state.hex_needed == 0
                 and not force_close
-            ):
-                mask_len = min(vocab_len, len(self.vocab.string_body_mask))
-                mask = np.zeros(vocab_len, dtype=np.bool_)
-                mask[:mask_len] = self.vocab.string_body_mask[:mask_len]
-                for tid, text in self.vocab.special_string_tokens:
-                    if tid >= vocab_len:
-                        continue
-                    next_state = state.advance(text)
-                    if next_state is not None:
-                        mask[tid] = True
-                        transitions[tid] = next_state
-            else:
-                mask = np.zeros(vocab_len, dtype=np.bool_)
-                pool = (
-                    self.vocab.special_string_tokens
-                    if force_close
-                    else self.vocab.json_safe_tokens
-                )
-                for tid, text in pool:
-                    if tid >= vocab_len:
-                        continue
-                    if not state.opened and '"' not in text:
-                        if set(text) != {" "}:
-                            continue
-                    next_state = state.advance(text)
-                    if next_state is not None:
-                        if (
-                            step >= self.max_string_tokens - 2
-                            and (
-                                next_state.in_escape
-                                or next_state.hex_needed > 0
-                            )
-                        ):
-                            continue
-                        if force_close and not next_state.closed:
-                            continue
-                        mask[tid] = True
-                        transitions[tid] = next_state
+            )
 
-            chosen_id = self._pick_best_token(logits, mask)
+            chosen_id = -1
+            new_state: StringDecodeState | None = None
+
+            if in_body:
+                picked = self._fast_string_pick(logits, state)
+                if picked is not None:
+                    chosen_id, new_state = picked
+
+            if chosen_id < 0:
+                if in_body:
+                    mask_len = min(
+                        vocab_len, len(self.vocab.string_body_mask)
+                    )
+                    mask = np.zeros(vocab_len, dtype=np.bool_)
+                    mask[:mask_len] = self.vocab.string_body_mask[:mask_len]
+                    for tid, text in self.vocab.special_string_tokens:
+                        if tid >= vocab_len:
+                            continue
+                        next_state = state.advance(text)
+                        if next_state is not None:
+                            mask[tid] = True
+                            transitions[tid] = next_state
+                else:
+                    mask = np.zeros(vocab_len, dtype=np.bool_)
+                    pool = (
+                        self.vocab.special_string_tokens
+                        if force_close
+                        else self.vocab.json_safe_tokens
+                    )
+                    for tid, text in pool:
+                        if tid >= vocab_len:
+                            continue
+                        if not state.opened and '"' not in text:
+                            if set(text) != {" "}:
+                                continue
+                        next_state = state.advance(text)
+                        if next_state is not None:
+                            if (
+                                step >= self.max_string_tokens - 2
+                                and (
+                                    next_state.in_escape
+                                    or next_state.hex_needed > 0
+                                )
+                            ):
+                                continue
+                            if force_close and not next_state.closed:
+                                continue
+                            mask[tid] = True
+                            transitions[tid] = next_state
+
+                chosen_id = self._pick_best_token(logits, mask)
+                new_state = transitions.get(chosen_id)
+
             input_ids.append(chosen_id)
-            if chosen_id in transitions:
-                state = transitions[chosen_id]
-            else:
-                text = self.vocab.id_to_text[chosen_id]
-                state = StringDecodeState(
-                    opened=True,
-                    raw_content=state.raw_content + text,
-                    in_escape=False,
-                    hex_needed=0,
-                    closed=False,
-                    remaining_suffix=state.remaining_suffix,
-                )
+            if new_state is None:
+                new_state = self._body_state(state, chosen_id)
+            state = new_state
 
             if state.closed:
                 decoded = json.loads(f'"{state.raw_content}"')
@@ -524,9 +453,13 @@ class ConstrainedDecoder(BaseModel):
             if state.closed:
                 if not allow_float:
                     return int(state.num_str), state.remaining_suffix
-                if "." in state.num_str or "e" in state.num_str.lower():
-                    return float(state.num_str), state.remaining_suffix
-                return int(state.num_str), state.remaining_suffix
+                return float(state.num_str), state.remaining_suffix
+            # if state.closed:
+            #     # if not allow_float:
+            #     #     return int(state.num_str), state.remaining_suffix
+            #     # if "." in state.num_str or "e" in state.num_str.lower():
+            #     # return int(state.num_str), state.remaining_suffix
+            #     return float(state.num_str), state.remaining_suffix
 
         raise RuntimeError("Number parameter exceeded token budget.")
 
@@ -566,6 +499,109 @@ class ConstrainedDecoder(BaseModel):
 
         raise RuntimeError("Literal parameter exceeded token budget.")
 
+    def _decode_array_value(
+        self,
+        input_ids: list[int],
+        expected_suffix: str,
+    ) -> tuple[list[Any], str]:
+        """Decode a constrained JSON array parameter value."""
+        state = ArrayDecodeState(remaining_suffix=expected_suffix)
+
+        for step in range(self.max_array_tokens):
+            logits = self._get_logits_array(input_ids)
+            vocab_len = len(logits)
+            transitions: dict[int, ArrayDecodeState] = {}
+            wind_down = step >= self.max_array_tokens - 6
+            can_close_now = (
+                len(state.containers) == 1
+                and (
+                    state.mode in {"array_start", "after_value"}
+                    or (
+                        state.mode == "number"
+                        and state.num_phase in _NUMBER_ACCEPTING_PHASES
+                    )
+                    or (
+                        state.mode == "literal"
+                        and state.literal_buf in _JSON_LITERALS
+                    )
+                )
+            )
+            force_close = (
+                step >= self.max_array_tokens - 1 and can_close_now
+            )
+
+            if (
+                state.mode == "string"
+                and not state.in_escape
+                and state.hex_needed == 0
+                and not wind_down
+            ):
+                mask_len = min(vocab_len, len(self.vocab.string_body_mask))
+                mask = np.zeros(vocab_len, dtype=np.bool_)
+                mask[:mask_len] = self.vocab.string_body_mask[:mask_len]
+                for tid, text in self.vocab.special_string_tokens:
+                    if tid >= vocab_len:
+                        continue
+                    next_state = state.advance(text)
+                    if next_state is not None:
+                        mask[tid] = True
+                        transitions[tid] = next_state
+            else:
+                mask = np.zeros(vocab_len, dtype=np.bool_)
+                if state.mode == "string":
+                    pool = self.vocab.json_safe_tokens
+                else:
+                    pool = (
+                        self.vocab.json_structural_tokens
+                        + self.vocab.special_string_tokens
+                    )
+                for tid, text in pool:
+                    if tid >= vocab_len:
+                        continue
+                    next_state = state.advance(text)
+                    if next_state is None:
+                        continue
+                    if wind_down and not next_state.closed:
+                        if len(next_state.containers) > len(state.containers):
+                            continue
+                        if next_state.mode in {
+                            "array_value",
+                            "object_key_req",
+                        }:
+                            continue
+                        if next_state.in_escape or next_state.hex_needed > 0:
+                            continue
+                    if force_close and not next_state.closed:
+                        continue
+                    mask[tid] = True
+                    transitions[tid] = next_state
+
+            chosen_id = self._pick_best_token(logits, mask)
+            input_ids.append(chosen_id)
+            if chosen_id in transitions:
+                state = transitions[chosen_id]
+            else:
+                text = self.vocab.id_to_text[chosen_id]
+                state = ArrayDecodeState.model_construct(
+                    opened=True,
+                    raw_content=state.raw_content + text,
+                    containers=list(state.containers),
+                    mode="string",
+                    string_is_key=state.string_is_key,
+                    in_escape=False,
+                    hex_needed=0,
+                    num_phase="lead_ws",
+                    literal_buf="",
+                    closed=False,
+                    remaining_suffix=state.remaining_suffix,
+                )
+
+            if state.closed:
+                parsed: list[Any] = json.loads(state.raw_content)
+                return parsed, state.remaining_suffix
+
+        raise RuntimeError("Array parameter exceeded token budget.")
+
     def _decode_parameter(
         self,
         input_ids: list[int],
@@ -598,6 +634,8 @@ class ConstrainedDecoder(BaseModel):
                 ("null",),
                 self.vocab.null_tokens,
             )
+        if norm_type == "array":
+            return self._decode_array_value(input_ids, expected_suffix)
         return self._decode_string_value(input_ids, expected_suffix)
 
     def decode_prompt(
